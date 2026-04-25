@@ -1,0 +1,324 @@
+/**
+ * PlanGenerator.tsx
+ * Requirements: US-020, US-021, US-022, US-023 (Markdown export)
+ * Guardrails: GR-001 (AI disclaimer), GR-004 (audit trail persistence)
+ */
+import { useState, useEffect } from 'react'
+import { supabase } from './supabase'
+import { generatePlan, type GapInput, type PlanItem } from './geminiService'
+
+interface Member {
+  id: string
+  name: string
+  role: string
+  level: string
+}
+
+interface Plan {
+  id: string
+  title: string
+  ai_prompt_used: string
+  ai_response_raw: PlanItem[]
+  generated_at: string
+}
+
+// Icons as simple SVG strings to avoid any extra deps
+const RESOURCE_ICONS: Record<string, string> = {
+  course: '🎓',
+  book: '📖',
+  project: '🛠️',
+  practice: '⚡',
+  mentoring: '🤝'
+}
+
+export default function PlanGenerator({ teamId }: { teamId: string }) {
+  const [members, setMembers] = useState<Member[]>([])
+  const [selectedMemberId, setSelectedMemberId] = useState<string>('')
+  const [gaps, setGaps] = useState<GapInput[]>([])
+  const [refinement, setRefinement] = useState('')
+  const [isGenerating, setIsGenerating] = useState(false)
+  const [currentPlan, setCurrentPlan] = useState<Plan | null>(null)
+  const [savedPlans, setSavedPlans] = useState<Plan[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [loadingData, setLoadingData] = useState(true)
+
+  useEffect(() => {
+    fetchMembers()
+  }, [teamId])
+
+  useEffect(() => {
+    if (selectedMemberId) {
+      fetchGapsForMember(selectedMemberId)
+      fetchSavedPlans(selectedMemberId)
+    }
+  }, [selectedMemberId])
+
+  const fetchMembers = async () => {
+    setLoadingData(true)
+    const { data, error } = await supabase
+      .from('team_members')
+      .select('id, name, role, level')
+      .eq('team_id', teamId)
+      .order('name')
+    if (!error) setMembers(data || [])
+    setLoadingData(false)
+  }
+
+  const fetchGapsForMember = async (memberId: string) => {
+    setGaps([])
+    setCurrentPlan(null)
+    const { data: assessments } = await supabase
+      .from('skill_assessments')
+      .select('skill_id, current_proficiency, skills(name, category, expected_proficiency)')
+      .eq('member_id', memberId)
+
+    if (assessments) {
+      const gapList: GapInput[] = assessments
+        .filter((a: any) => a.skills)
+        .map((a: any) => ({
+          skillName: a.skills.name,
+          category: a.skills.category,
+          expected: a.skills.expected_proficiency,
+          current: a.current_proficiency,
+          gap: a.skills.expected_proficiency - a.current_proficiency
+        }))
+        .filter((g: GapInput) => g.gap > 0) // only actual gaps
+      setGaps(gapList)
+    }
+  }
+
+  const fetchSavedPlans = async (memberId: string) => {
+    const { data } = await supabase
+      .from('upskilling_plans')
+      .select('id, title, ai_prompt_used, ai_response_raw, generated_at')
+      .eq('member_id', memberId)
+      .order('generated_at', { ascending: false })
+    if (data) setSavedPlans(data as Plan[])
+  }
+
+  const handleGenerate = async () => {
+    const member = members.find(m => m.id === selectedMemberId)
+    if (!member) return
+    if (gaps.length === 0) {
+      setError('No skill gaps found for this member. Please complete the assessment first.')
+      return
+    }
+
+    setIsGenerating(true)
+    setError(null)
+    setCurrentPlan(null)
+
+    try {
+      // US-020, US-021: Generate plan via Gemini
+      const { prompt, items, rawResponse } = await generatePlan(
+        member.name,
+        member.role,
+        member.level,
+        gaps,
+        refinement || undefined
+      )
+
+      // GR-004: Persist prompt + raw response for audit trail
+      const { data: saved, error: saveErr } = await supabase
+        .from('upskilling_plans')
+        .insert([{
+          member_id: selectedMemberId,
+          title: `Upskilling Plan — ${member.name}`,
+          ai_prompt_used: prompt,
+          ai_response_raw: items, // stored as JSONB
+          status: 'draft'
+        }])
+        .select()
+
+      if (saveErr) throw saveErr
+
+      // OBS-002: generated_at is set by Supabase default
+      const newPlan: Plan = {
+        id: saved![0].id,
+        title: saved![0].title,
+        ai_prompt_used: prompt,
+        ai_response_raw: items,
+        generated_at: saved![0].generated_at
+      }
+      setCurrentPlan(newPlan)
+      setSavedPlans(prev => [newPlan, ...prev])
+      setRefinement('')
+    } catch (err: any) {
+      setError(err.message)
+    } finally {
+      setIsGenerating(false)
+    }
+  }
+
+  // US-023: Export plan as Markdown
+  const handleExportMarkdown = (plan: Plan) => {
+    const member = members.find(m => m.id === selectedMemberId)
+    const memberRole = member?.role ?? 'N/A'
+    const gapSummary = gaps.map(g => `- **${g.skillName}**: current ${g.current}/5 → target ${g.expected}/5`).join('\n')
+
+    const lines = [
+      `# Upskilling Plan: ${plan.title}`,
+      `_Generated: ${new Date(plan.generated_at).toLocaleDateString()}_`,
+      ``,
+      `> **AI Disclaimer**: This plan was generated by AI and should be reviewed by the manager before sharing with the team member.`,
+      ``,
+      `## Role`,
+      memberRole,
+      ``,
+      `## Skill Gap Summary`,
+      gapSummary || '_No gaps recorded._',
+      ``,
+      `## Learning Plan`,
+      ...plan.ai_response_raw.map((item, i) =>
+        `### ${i + 1}. ${RESOURCE_ICONS[item.type] ?? '📌'} ${item.title}\n` +
+        `**Type:** ${item.type} · **Duration:** ${item.estimated_duration}\n\n` +
+        `${item.description}\n\n` +
+        `**Search term:** \`${item.search_term}\``
+      ),
+      ``,
+      `---`,
+      `_SkillForge MVP — AI-generated. Human review required._`
+    ]
+
+    const blob = new Blob([lines.join('\n\n')], { type: 'text/markdown' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `skillforge-plan-${plan.id.substring(0, 8)}.md`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const selectedMember = members.find(m => m.id === selectedMemberId)
+
+  if (loadingData) return <div className="loading">Loading members…</div>
+
+  return (
+    <div className="plan-generator">
+      <h2>AI Upskilling Plans</h2>
+
+      <div className="plan-controls card">
+        <label className="form-label">Select Team Member</label>
+        <select
+          value={selectedMemberId}
+          onChange={e => setSelectedMemberId(e.target.value)}
+          className="member-select"
+        >
+          <option value="">— Choose a member —</option>
+          {members.map(m => (
+            <option key={m.id} value={m.id}>
+              {m.name} ({m.role}, {m.level})
+            </option>
+          ))}
+        </select>
+
+        {selectedMemberId && (
+          <>
+            {gaps.length > 0 ? (
+              <div className="gap-summary">
+                <p className="muted-label">
+                  {gaps.length} skill gap{gaps.length > 1 ? 's' : ''} found:&nbsp;
+                  {gaps.map(g => `${g.skillName} (−${g.gap})`).join(', ')}
+                </p>
+              </div>
+            ) : (
+              <p className="muted-label warning-text">
+                ⚠️ No assessed gaps. Go to the Assessments tab to rate this member first.
+              </p>
+            )}
+
+            {/* US-022: Refinement prompt */}
+            <label className="form-label" style={{ marginTop: '1rem' }}>
+              Refinement (optional) — e.g. "focus on free resources", "hands-on only"
+            </label>
+            <textarea
+              className="refinement-input"
+              rows={2}
+              maxLength={500}
+              placeholder="Add constraints or focus areas for the AI…"
+              value={refinement}
+              onChange={e => setRefinement(e.target.value)}
+            />
+
+            <button
+              onClick={handleGenerate}
+              disabled={isGenerating || gaps.length === 0}
+              className="generate-btn"
+            >
+              {isGenerating ? (
+                <span className="generating-text">⏳ Generating plan…</span>
+              ) : (
+                '✨ Generate Upskilling Plan'
+              )}
+            </button>
+          </>
+        )}
+      </div>
+
+      {error && <div className="error">{error}</div>}
+
+      {/* GR-001: AI disclaimer always visible when a plan is shown */}
+      {currentPlan && (
+        <div className="plan-result card">
+          <div className="disclaimer-banner">
+            ⚠️ <strong>AI Disclaimer:</strong> This plan was generated by AI and should be reviewed
+            by the manager before sharing with the team member.
+          </div>
+
+          <div className="plan-header">
+            <h3>{currentPlan.title}</h3>
+            <button
+              onClick={() => handleExportMarkdown(currentPlan)}
+              className="export-btn outline-btn"
+            >
+              ⬇ Export Markdown
+            </button>
+          </div>
+
+          <div className="plan-items">
+            {currentPlan.ai_response_raw.map((item, i) => (
+              <div key={i} className="plan-item">
+                <div className="plan-item-header">
+                  <span className="item-icon">{RESOURCE_ICONS[item.type] ?? '📌'}</span>
+                  <span className="item-title">{item.title}</span>
+                  <span className="item-type-badge">{item.type}</span>
+                  <span className="item-duration">⏱ {item.estimated_duration}</span>
+                </div>
+                <p className="item-description">{item.description}</p>
+                <p className="item-search">
+                  🔍 <span className="muted-label">Search:</span>&nbsp;
+                  <em>{item.search_term}</em>
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Saved plan history */}
+      {savedPlans.length > 0 && (
+        <div className="saved-plans">
+          <h3>Previous Plans for {selectedMember?.name}</h3>
+          {savedPlans.map(plan => (
+            <div key={plan.id} className="saved-plan-row card">
+              <div>
+                <strong>{plan.title}</strong>
+                <span className="muted-label" style={{ marginLeft: '1rem' }}>
+                  {new Date(plan.generated_at).toLocaleString()}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button onClick={() => setCurrentPlan(plan)} className="outline-btn">
+                  View
+                </button>
+                <button onClick={() => handleExportMarkdown(plan)} className="outline-btn">
+                  ⬇ MD
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

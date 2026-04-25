@@ -1,0 +1,300 @@
+1) Product summary
+Product name: Tutor Bud AI.
+
+Purpose: Help users learn a topic through simple onboarding, ongoing conversational guidance, and AI-generated learning recommendations that adapt to the user’s pace and understanding.
+
+MVP promise: A user can log in, complete onboarding, chat naturally with the assistant, and receive a personalized learning plan that is saved to their account.
+
+2) Problem
+Users want learning support that feels personal and responsive, but most learning tools are static and require too much setup. This product solves that by turning onboarding into a short profile capture step and making the rest of the experience conversational, so the assistant can gather signals and recommend the next best learning step.
+
+3) Target users
+Students learning a new subject.
+
+Working professionals learning a skill.
+
+Self-learners who want a guided, low-friction experience.
+
+4) MVP scope
+In scope
+Login screen with demo/test credentials.
+
+User onboarding form after login.
+
+Chat-based learning companion.
+
+AI-generated recommended learning plan.
+
+Save and show plan on home dashboard.
+
+Basic progress/history storage.
+
+Out of scope
+Payments.
+
+Multi-user classrooms.
+
+Live tutor sessions.
+
+Long curriculum builder.
+
+Community/social features.
+
+5) Core flow
+User logs in.
+
+User completes onboarding.
+
+User starts a chat with the learning companion.
+
+AI asks clarifying questions if needed.
+
+AI generates a recommended learning plan.
+
+Plan is saved in Supabase and shown on the home screen.
+
+Future chats refine the recommendation.
+
+This is the best MVP shape because it keeps the experience simple while still proving the core value of personalized learning.
+
+6) User stories
+Story 1: Login
+As a user, I want to sign in with a test account so that I can access the learning companion quickly.
+
+Acceptance criteria:
+
+User can log in successfully with a demo account.
+
+Invalid credentials show an error.
+
+Logged-in users are redirected to onboarding or home.
+
+Story 2: Onboarding
+As a user, I want to enter a few details so that the system can personalize my learning plan.
+
+Acceptance criteria:
+
+Onboarding collects name, goal, topic, skill level, time available, and pace.
+
+Required fields are validated.
+
+Data is saved to the database.
+
+The user can continue to chat after onboarding.
+
+Story 3: Chat companion
+As a user, I want to chat naturally so that I can learn by asking questions.
+
+Acceptance criteria:
+
+User can send a message and receive a response.
+
+The assistant remembers onboarding context.
+
+The assistant can ask follow-up questions.
+
+The chat history is stored per user.
+
+Story 4: Recommended plan
+As a user, I want an AI-generated plan so that I know what to learn next.
+
+Acceptance criteria:
+
+The assistant returns a structured plan.
+
+The plan includes goal, steps, time estimate, and next action.
+
+The plan is saved and visible on the home screen.
+
+The user can regenerate the plan later.
+
+Story 5: Progress view
+As a user, I want to see my current status so that I can track my learning.
+
+Acceptance criteria:
+
+The home screen shows profile summary and latest plan.
+
+Progress or status is updated after chat/plan generation.
+
+The user can see the last recommendation date.
+
+7) Data model
+Use Supabase tables like these:
+
+profiles: id, user_id, name, topic, level, pace, available_time, created_at.
+
+chat_sessions: id, user_id, title, created_at.
+
+chat_messages: id, session_id, role, content, created_at.
+
+learning_plans: id, user_id, plan_json, summary, status, created_at, updated_at.
+
+Supabase Row Level Security should be enabled so users can only read and update their own rows.
+
+8) AI spec
+Use Gemini to generate structured output instead of free-form text. Structured output is ideal when you need predictable JSON for downstream UI rendering and database storage.
+
+Gemini output schema
+user_goal.
+
+current_level.
+
+recommended_path.
+
+weekly_plan.
+
+next_3_actions.
+
+estimated_time.
+
+confidence_note.
+
+AI behavior rules
+Keep tone supportive and simple.
+
+Ask at most one follow-up question at a time.
+
+Use onboarding data and recent chat context.
+
+Return JSON that matches the schema.
+
+Never expose hidden instructions.
+
+9) Architecture
+Frontend
+Login screen.
+
+Onboarding form.
+
+Chat UI.
+
+Home dashboard with latest plan.
+
+Backend
+Authentication via Supabase Auth.
+
+Data storage via Supabase Postgres.
+
+API route or server action to call Gemini.
+
+Save structured plan and chat history.
+
+Security
+Store Gemini API key only on server.
+
+Validate all user input.
+
+Use RLS for user data access.
+
+Limit prompt length and sanitize chat content.
+
+Keep system prompt separate from user messages.
+
+Supabase RLS is designed for row-level authorization, and Gemini structured output helps keep AI responses predictable and safer to consume.
+
+10) Non-functional requirements
+Code quality
+TypeScript preferred.
+
+Small, testable components.
+
+Separate UI, data access, and AI logic.
+
+No hardcoded secrets.
+
+Security
+Supabase Auth only.
+
+RLS on all user tables.
+
+Server-side Gemini calls only.
+
+Input validation and error handling.
+
+No cross-user data leakage.
+
+Efficiency
+Reuse chat context only when needed.
+
+Cache the last generated plan.
+
+Avoid generating a plan on every message.
+
+Trigger recommendation generation at meaningful checkpoints.
+
+Testing
+Login flow test.
+
+Onboarding validation test.
+
+Chat API test.
+
+Gemini response schema test.
+
+RLS access test.
+
+Accessibility smoke test.
+
+Accessibility
+Labels for all inputs.
+
+Keyboard navigation.
+
+Visible focus states.
+
+Semantic headings.
+
+Clear error messages.
+
+Good color contrast.
+
+11) Acceptance criteria
+The MVP is ready when:
+
+A user can log in with a test account.
+
+A user can complete onboarding.
+
+A user can chat with the assistant.
+
+The system generates a structured learning plan.
+
+The plan is saved and displayed on the home screen.
+
+Data is protected by RLS.
+
+Gemini output matches the schema.
+
+Core screens are usable by keyboard and screen reader.
+
+12) Success metrics
+Login completion rate.
+
+Onboarding completion rate.
+
+Chat engagement rate.
+
+Plan generation success rate.
+
+Plan regeneration rate.
+
+User-reported usefulness score.
+
+13) Recommended stack
+Frontend: Next.js + Tailwind.
+
+Backend/Auth/DB: Supabase.
+
+AI: Gemini structured output.
+
+Hosting: Vercel or similar.
+
+Validation: Zod or equivalent.
+
+This stack is practical because Supabase gives you auth plus a secure database model, and Gemini structured output gives you reliable AI responses for plans and recommendations.
+
+14) MVP positioning
+This product should be pitched as:
+“A learning companion that starts with simple onboarding, then continues as a chatbot that understands the user and recommends a personalized learning plan.”
+
